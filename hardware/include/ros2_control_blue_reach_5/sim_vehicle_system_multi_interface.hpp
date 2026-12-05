@@ -169,6 +169,8 @@ namespace ros2_control_blue_reach_5
         bool commands_held_{false};
         bool use_coupled_dynamics_{false};
         bool surface_mode_{false};
+        std::array<double, 2> surface_power_{1.0, 1.0};
+        double fault_onset_{1.0}, power_exponent_{2.0 / 3.0}, surface_elapsed_{0.0};
         std::optional<ros2_control_blue_reach_5::msg::SimVehicleDynamics>surface_dynamics_;
 
         std::shared_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;

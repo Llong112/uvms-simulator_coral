@@ -213,6 +213,9 @@ target_compile_definitions(${PROJECT_LIB} PRIVATE "ROS2_CONTROL_BLUE_REACH_5_BUI
 message(STATUS "UVMS build: ros2_control hardware plugin enabled (target=${PROJECT_LIB})")
 
 pybind11_add_module(_batch_uvms_core hardware/python/batch_uvms_core_pybind.cpp)
+pybind11_add_module(_blueboat_surface hardware/python/blueboat_surface_pybind.cpp)
+target_compile_features(_blueboat_surface PRIVATE cxx_std_17)
+target_include_directories(_blueboat_surface PRIVATE hardware/include)
 target_compile_features(_batch_uvms_core PUBLIC cxx_std_17)
 target_link_libraries(_batch_uvms_core PRIVATE ${BATCH_UVMS_CORE_LIB})
 target_include_directories(_batch_uvms_core PRIVATE
@@ -290,7 +293,7 @@ install(TARGETS ${PROJECT_LIB} ${BATCH_UVMS_CORE_LIB}
   RUNTIME DESTINATION bin
 )
 
-install(TARGETS _batch_uvms_core
+install(TARGETS _batch_uvms_core _blueboat_surface
   LIBRARY DESTINATION ${PYTHON_INSTALL_DIR}/${PROJECT_NAME}
 )
 

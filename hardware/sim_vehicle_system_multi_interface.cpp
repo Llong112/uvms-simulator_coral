@@ -14,6 +14,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ros2_control_blue_reach_5/sim_vehicle_system_multi_interface.hpp"
+#include "ros2_control_blue_reach_5/blueboat_allocator.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -69,71 +70,6 @@ namespace ros2_control_blue_reach_5
                 {
                     result(row, col) = matrix[row * 8 + col];
                 }
-            }
-            return result;
-        }
-
-        struct SurfaceThrustAllocation
-        {
-            std::array<double, 2> thrusts{};
-            std::array<double, 6> wrench{};
-        };
-
-        [[maybe_unused]] std::optional<SurfaceThrustAllocation> allocate_surface_thrust(
-            const double requested_fx,
-            const double requested_tz,
-            const std::array<double, 2> &thruster_y,
-            const std::array<double, 2> &min_thrust,
-            const std::array<double, 2> &max_thrust)
-        {
-            if (!std::isfinite(requested_fx) || !std::isfinite(requested_tz))
-            {
-                return std::nullopt;
-            }
-
-            for (std::size_t i = 0; i < 2; ++i)
-            {
-                if (!std::isfinite(thruster_y[i]) ||
-                    !std::isfinite(min_thrust[i]) ||
-                    !std::isfinite(max_thrust[i]) ||
-                    min_thrust[i] > 0.0 || max_thrust[i] < 0.0)
-                {
-                    return std::nullopt;
-                }
-            }
-
-            const double separation = thruster_y[1] - thruster_y[0];
-            if (!std::isfinite(separation) || std::abs(separation) < 1.0e-9)
-            {
-                return std::nullopt;
-            }
-
-            SurfaceThrustAllocation result;
-
-            // Both thrusters point along body +x:
-            // Fx = T0 + T1, Tz = -y0*T0 - y1*T1.
-            result.thrusts[0] =
-                (requested_tz + thruster_y[1] * requested_fx) / separation;
-            result.thrusts[1] = requested_fx - result.thrusts[0];
-
-            for (std::size_t i = 0; i < 2; ++i)
-            {
-                if (!std::isfinite(result.thrusts[i]))
-                {
-                    return std::nullopt;
-                }
-                result.thrusts[i] =
-                    std::clamp(result.thrusts[i], min_thrust[i], max_thrust[i]);
-            }
-
-            // Recompute the applied wrench AFTER individual thrust limits.
-            result.wrench[0] = result.thrusts[0] + result.thrusts[1];
-            result.wrench[5] = -thruster_y[0] * result.thrusts[0]
-                            -thruster_y[1] * result.thrusts[1];
-
-            if (!std::isfinite(result.wrench[0]) || !std::isfinite(result.wrench[5]))
-            {
-                return std::nullopt;
             }
             return result;
         }
@@ -418,6 +354,7 @@ namespace ros2_control_blue_reach_5
         hw_vehicle_struct.imu_state = {};
         seed_vehicle_sensor_state_from_state(hw_vehicle_struct.default_state_);
         hw_vehicle_struct.sim_time = 0.0;
+        surface_elapsed_ = 0.0;
         hw_vehicle_struct.sim_period = 0.0;
         hw_vehicle_struct.camera_mountPitch_pwm = 1500.0;
         updateCameraMountPitchState();
@@ -617,6 +554,23 @@ namespace ros2_control_blue_reach_5
         }
 
         surface_mode_ = (dynamics_mode == "surface");
+        if (surface_mode_) {
+            const auto &params = get_hardware_info().hardware_parameters;
+            auto number = [&](const std::string &key, double fallback) {
+                return params.count(key) ? std::stod(params.at(key)) : fallback;
+            };
+            try {
+                surface_power_ = {number("port_power", 1), number("starboard_power", 1)};
+                fault_onset_ = number("fault_onset", 1);
+                power_exponent_ = number("power_exponent", 2.0 / 3.0);
+                if (!allocate_surface_thrust(0, 0, {-1, 1}, surface_power_, power_exponent_)
+                    || !std::isfinite(fault_onset_) || fault_onset_ < 0)
+                    throw std::invalid_argument("invalid power fractions, exponent or onset");
+            } catch (const std::exception &error) {
+                RCLCPP_ERROR(rclcpp::get_logger("BlueBoat"), "Fault configuration: %s", error.what());
+                return hardware_interface::CallbackReturn::ERROR;
+            }
+        }
 
        
         const std::size_t expected_thrusters = surface_mode_ ? 2 : 8;
@@ -1526,16 +1480,15 @@ namespace ros2_control_blue_reach_5
                 const auto &profile = *surface_dynamics_;
                 const auto &matrix = profile.thrust_configuration_matrix;
 
-                // Temporary simulation-only limits, in newtons.
-                constexpr std::array<double, 2> min_thrust{-10.0, -10.0};
-                constexpr std::array<double, 2> max_thrust{10.0, 10.0};
+                const auto power = surface_elapsed_ + 1e-12 >= fault_onset_
+                    ? surface_power_ : std::array<double, 2>{1.0, 1.0};
 
                 // Tz = -y*T, so the yaw-row coefficients are -y.
                 const std::array<double, 2> thruster_y{-matrix[40], -matrix[41]};
                 const auto allocation = allocate_surface_thrust(
                     commands_held_ ? 0.0 : command.Fx,
                     commands_held_ ? 0.0 : command.Tz,
-                    thruster_y, min_thrust, max_thrust);
+                    thruster_y, power, power_exponent_);
 
                 if (!allocation)
                 {
@@ -1610,6 +1563,7 @@ namespace ros2_control_blue_reach_5
                 state.u = next[6];
                 state.v = next[7];
                 state.r = next[11];
+                surface_elapsed_ += dt;
 
                 if (dt > 0.0)
                 {

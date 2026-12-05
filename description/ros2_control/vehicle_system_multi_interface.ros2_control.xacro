@@ -25,6 +25,12 @@
         <xacro:unless value="${use_hardware}">
           <plugin>ros2_control_blue_reach_5/SimVehicleSystemMultiInterfaceHardware</plugin>
           <param name="dynamics_mode">${dynamics_mode}</param>
+          <xacro:if value="${dynamics_mode == 'surface'}">
+            <param name="port_power">$(optenv BLUEBOAT_PORT_POWER 1.0)</param>
+            <param name="starboard_power">$(optenv BLUEBOAT_STARBOARD_POWER 1.0)</param>
+            <param name="fault_onset">$(optenv BLUEBOAT_FAULT_ONSET 1.0)</param>
+            <param name="power_exponent">$(optenv BLUEBOAT_POWER_EXPONENT 0.6666666666666666)</param>
+          </xacro:if>
           <param name="prefix">${prefix}</param>
           <param name="world_frame_id">${world_frame_id}</param>
           <param name="body_frame_id">${body_frame_id}</param>
